@@ -6,7 +6,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'https://qstats-bu2l.onrender.com/',
+      '/api': 'https://qstats-bu2l.onrender.com',
     },
   },
 });
