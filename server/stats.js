@@ -1,0 +1,255 @@
+const config = require('./config');
+
+const pad = (n) => String(n).padStart(2, '0');
+
+const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+function excelSerialToUtcMs(serial) {
+  return Math.round((serial - 25569) * 86400 * 1000);
+}
+
+function toMs(y, mo, d, h, mi, s) {
+  return Date.UTC(y, mo - 1, d, h || 0, mi || 0, s || 0);
+}
+
+function localParts(ms) {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: config.TARGET_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = {};
+  for (const p of dtf.formatToParts(ms)) parts[p.type] = p.value;
+  return {
+    y: Number(parts.year),
+    m: Number(parts.month),
+    d: Number(parts.day),
+    h: Number(parts.hour),
+    min: Number(parts.minute),
+    s: Number(parts.second),
+    weekday: parts.weekday,
+  };
+}
+
+function parseOpenTime(v) {
+  let y, mo, d, h = 0, mi = 0, s = 0;
+  if (typeof v === 'number') {
+    const iso = new Date(excelSerialToUtcMs(v)).toISOString();
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+    [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+  } else if (v instanceof Date) {
+    y = v.getFullYear();
+    mo = v.getMonth() + 1;
+    d = v.getDate();
+    h = v.getHours();
+    mi = v.getMinutes();
+    s = v.getSeconds();
+  } else if (typeof v === 'string') {
+    const m = v.match(/(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{1,2}):(\d{1,2})/);
+    if (m) [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+  }
+  const key = `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}:${pad(s)}`;
+  const ms = toMs(y, mo, d, h, mi, s);
+  return { key, ms, local: localParts(ms) };
+}
+
+function bucketMinute(local) {
+  const d = new Date(toMs(local.y, local.m, local.d, local.h, local.min, 0));
+  if (local.s > config.CANDLE_CUTOFF_SECONDS) d.setUTCMinutes(d.getUTCMinutes() + 1);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth() + 1;
+  const day = d.getUTCDate();
+  const h = d.getUTCHours();
+  const min = d.getUTCMinutes();
+  return {
+    key: `${y}-${pad(m)}-${pad(day)} ${pad(h)}:${pad(min)}:00`,
+    local: { y, m, d: day, h, min, s: 0 },
+  };
+}
+
+function mondayOfWeek(y, m, d) {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dow = (dt.getUTCDay() + 6) % 7;
+  dt.setUTCDate(dt.getUTCDate() - dow);
+  return dt;
+}
+
+function normalizeRows(rows) {
+  const num = (v) => {
+    if (typeof v === 'number') return v;
+    if (typeof v === 'string') {
+      const f = parseFloat(v);
+      return Number.isFinite(f) ? f : 0;
+    }
+    return 0;
+  };
+
+  const col = (row) => {
+    const map = {};
+    for (const [k, v] of Object.entries(row)) map[k.trim().toLowerCase()] = v;
+    return map;
+  };
+
+  return rows.map((r) => {
+    const c = col(r);
+    const ot = parseOpenTime(c['open time'] ?? c['open time ']);
+    const closeVal = c['close time'] ?? c['close time '];
+    const ct = closeVal == null || String(closeVal).trim() === '' ? null : parseOpenTime(closeVal);
+    return {
+      pair: String(c['info'] ?? '').trim(),
+      profit: String(c['profit'] ?? '').trim(),
+      openTime: ot.key,
+      ms: ot.ms,
+      local: ot.local,
+      closeTime: ct ? ct.key : null,
+      closeMs: ct ? ct.ms : null,
+      closeLocal: ct ? ct.local : null,
+      type: String(c['type'] ?? '').trim(),
+      amount: round2(num(c['amount'])),
+      income: round2(num(c['income'])),
+    };
+  });
+}
+
+function buildSignals(rows) {
+  const seen = new Map();
+  for (const r of rows) {
+    const openLocal = r.local || parseOpenTime(r.openTime).local;
+    const closeLocal = r.closeLocal || (r.closeTime ? parseOpenTime(r.closeTime).local : null);
+    const ob = bucketMinute(openLocal);
+    const cb = closeLocal ? bucketMinute(closeLocal) : null;
+    const key = `${r.pair}|${ob.key}|${cb ? cb.key : ''}`;
+    if (seen.has(key)) {
+      const s = seen.get(key);
+      s.rawCount += 1;
+      s.amount = round2(s.amount + r.amount);
+      s.income = round2(s.income + r.income);
+    } else {
+      seen.set(key, {
+        pair: r.pair,
+        type: r.type,
+        profit: r.profit,
+        openTime: ob.key,
+        ms: r.ms,
+        local: ob.local,
+        closeTime: cb ? cb.key : r.closeTime,
+        closeMs: r.closeMs,
+        amount: r.amount,
+        income: r.income,
+        rawCount: 1,
+      });
+    }
+  }
+  const signals = [...seen.values()];
+  for (const s of signals) {
+    s.pnl = round2(s.income - s.amount);
+    s.win = s.pnl > 0;
+    s.dayKey = `${s.local.y}-${pad(s.local.m)}-${pad(s.local.d)}`;
+    s.monthKey = `${s.local.y}-${pad(s.local.m)}`;
+    const mon = mondayOfWeek(s.local.y, s.local.m, s.local.d);
+    const y2 = mon.getUTCFullYear();
+    const m2 = mon.getUTCMonth() + 1;
+    const d2 = mon.getUTCDate();
+    s.weekStart = `${y2}-${pad(m2)}-${pad(d2)}`;
+    const sun = new Date(Date.UTC(y2, m2 - 1, d2 + 6));
+    s.weekEnd = `${sun.getUTCFullYear()}-${pad(sun.getUTCMonth() + 1)}-${pad(sun.getUTCDate())}`;
+  }
+  return signals;
+}
+
+function aggregate(list, keyFn, labelFn) {
+  const map = new Map();
+  for (const s of list) {
+    const key = keyFn(s);
+    if (!map.has(key)) {
+      map.set(key, { key, label: labelFn(key, s), signals: 0, wins: 0, losses: 0, staked: 0, pnl: 0 });
+    }
+    const g = map.get(key);
+    g.signals += 1;
+    g.wins += s.win ? 1 : 0;
+    g.losses += s.win ? 0 : 1;
+    g.staked = round2(g.staked + s.amount);
+    g.pnl = round2(g.pnl + s.pnl);
+  }
+  return [...map.values()]
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .map((g) => ({ ...g, accuracy: round2((g.wins / g.signals) * 100) }));
+}
+
+function computeStats(signals, meta) {
+  const wins = signals.filter((s) => s.win).length;
+  const losses = signals.length - wins;
+  const totalPnl = round2(signals.reduce((a, s) => a + s.pnl, 0));
+  const totalStaked = round2(signals.reduce((a, s) => a + s.amount, 0));
+
+  const daily = aggregate(signals, (s) => s.dayKey, (k) => k);
+  const weekly = aggregate(signals, (s) => s.weekStart, (k, s) => `${k} to ${s.weekEnd}`);
+  const monthly = aggregate(signals, (s) => s.monthKey, (k) => k);
+
+  const pairMap = new Map();
+  for (const s of signals) {
+    if (!pairMap.has(s.pair)) pairMap.set(s.pair, []);
+    pairMap.get(s.pair).push(s);
+  }
+  const pairs = [...pairMap.entries()]
+    .map(([pair, list]) => ({
+      pair,
+      signals: list.length,
+      wins: list.filter((s) => s.win).length,
+      losses: list.length - list.filter((s) => s.win).length,
+      staked: round2(list.reduce((a, s) => a + s.amount, 0)),
+      pnl: round2(list.reduce((a, s) => a + s.pnl, 0)),
+    }))
+    .map((p) => ({ ...p, accuracy: round2((p.wins / p.signals) * 100) }))
+    .sort((a, b) => b.pnl - a.pnl);
+
+  return {
+    meta,
+    summary: {
+      signals: signals.length,
+      wins,
+      losses,
+      accuracy: round2((wins / signals.length) * 100),
+      totalPnl,
+      totalStaked,
+      rawRows: meta.rawRows,
+    },
+    daily,
+    weekly,
+    monthly,
+    pairs,
+    firstDate: daily.length ? daily[0].key : null,
+    lastDate: daily.length ? daily[daily.length - 1].key : null,
+  };
+}
+
+function formatDateKey(key) {
+  const [y, m, d] = key.split('-');
+  return `${pad(m)}/${pad(d)}/${y}`;
+}
+
+function formatWeekLabel(label) {
+  const [a, b] = label.split(' to ');
+  return `${formatDateKey(a)} – ${formatDateKey(b)}`;
+}
+
+function formatMonthLabel(key) {
+  const [y, m] = key.split('-');
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${names[Number(m) - 1]} ${y}`;
+}
+
+module.exports = {
+  normalizeRows,
+  buildSignals,
+  computeStats,
+  formatDateKey,
+  formatWeekLabel,
+  formatMonthLabel,
+  config,
+};
