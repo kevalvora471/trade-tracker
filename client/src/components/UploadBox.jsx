@@ -10,8 +10,8 @@ export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
   const pick = (f) => {
     setError('');
     if (!f) return;
-    if (!/\.(xlsx|xls)$/i.test(f.name)) {
-      setError('Only .xlsx or .xls files are supported.');
+    if (!/\.csv$/i.test(f.name)) {
+      setError('Only .csv files are supported.');
       return;
     }
     setFile(f);
@@ -45,9 +45,9 @@ export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
   return (
     <div className="upload-wrap">
       <div className="card upload-card">
-        <h2>Upload your trades Excel file</h2>
+        <h2>Upload your trades CSV file</h2>
         <p className="muted">
-          Export from Quotex (.xlsx / .xls). Columns expected: Info, Open time, Amount, Income.
+          Export from Quotex (.csv). Columns expected: Info, Open time, Amount, Income.
           Trades placed at the same time on the same pair are counted as one signal.
         </p>
 
@@ -65,7 +65,7 @@ export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
           <input
             ref={inputRef}
             type="file"
-            accept=".xlsx,.xls"
+            accept=".csv,text/csv"
             hidden
             onChange={(e) => pick(e.target.files[0])}
           />
@@ -77,7 +77,7 @@ export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
           ) : (
             <div>
               <div className="drop-icon">⬆</div>
-              <div>Drag & drop your Excel file here, or <span className="link">browse</span></div>
+              <div>Drag & drop your CSV file here, or <span className="link">browse</span></div>
             </div>
           )}
         </div>

@@ -37,12 +37,16 @@ function localParts(ms) {
 }
 
 function parseOpenTime(v) {
+  if (v == null || v === '') return null;
+
   let y, mo, d, h = 0, mi = 0, s = 0;
-  if (typeof v === 'number') {
+  if (typeof v === 'number' && Number.isFinite(v)) {
     const iso = new Date(excelSerialToUtcMs(v)).toISOString();
     const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+    if (!m) return null;
     [y, mo, d, h, mi, s] = m.slice(1).map(Number);
   } else if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return null;
     y = v.getFullYear();
     mo = v.getMonth() + 1;
     d = v.getDate();
@@ -50,11 +54,33 @@ function parseOpenTime(v) {
     mi = v.getMinutes();
     s = v.getSeconds();
   } else if (typeof v === 'string') {
-    const m = v.match(/(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{1,2}):(\d{1,2})/);
-    if (m) [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+    const text = v.trim();
+    const isoLike = text.match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (isoLike) {
+      y = Number(isoLike[1]);
+      mo = Number(isoLike[2]);
+      d = Number(isoLike[3]);
+      h = Number(isoLike[4] || 0);
+      mi = Number(isoLike[5] || 0);
+      s = Number(isoLike[6] || 0);
+    } else {
+      const dmy = text.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+      if (dmy) {
+        d = Number(dmy[1]);
+        mo = Number(dmy[2]);
+        y = Number(dmy[3]);
+        h = Number(dmy[4] || 0);
+        mi = Number(dmy[5] || 0);
+        s = Number(dmy[6] || 0);
+      }
+    }
   }
+
+  if (![y, mo, d, h, mi, s].every(Number.isFinite)) return null;
+
   const key = `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}:${pad(s)}`;
   const ms = toMs(y, mo, d, h, mi, s);
+  if (Number.isNaN(ms)) return null;
   return { key, ms, local: localParts(ms) };
 }
 
@@ -103,9 +129,9 @@ function normalizeRows(rows) {
     return {
       pair: String(c['info'] ?? '').trim(),
       profit: String(c['profit'] ?? '').trim(),
-      openTime: ot.key,
-      ms: ot.ms,
-      local: ot.local,
+      openTime: ot ? ot.key : null,
+      ms: ot ? ot.ms : null,
+      local: ot ? ot.local : null,
       closeTime: ct ? ct.key : null,
       closeMs: ct ? ct.ms : null,
       closeLocal: ct ? ct.local : null,
