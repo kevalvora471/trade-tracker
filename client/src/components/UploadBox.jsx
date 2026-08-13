@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 
-export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
+export default function UploadBox({ onUploaded }) {
   const [dragging, setDragging] = useState(false);
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -33,13 +33,6 @@ export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
     } finally {
       setUploading(false);
     }
-  };
-
-  const clear = async () => {
-    if (!window.confirm('Remove all saved trade data?')) return;
-    await fetch('/api/trades', { method: 'DELETE' });
-    setFile(null);
-    onCleared();
   };
 
   return (
@@ -87,20 +80,8 @@ export default function UploadBox({ onUploaded, onCleared, hasData, meta }) {
             {uploading ? 'Analyzing…' : `Analyze ${file.name}`}
           </button>
         )}
-        {error && <div className="error">{error}</div>}
+          {error && <div className="error">{error}</div>}
       </div>
-
-      {hasData && (
-        <div className="card existing-card">
-          <h3>Existing data</h3>
-          <p className="muted">
-            {meta?.fileName} — uploaded {meta?.uploadedAt ? new Date(meta.uploadedAt).toLocaleString() : ''}
-            <br />
-            {meta?.rawRows} raw rows, converted to {meta?.targetTZ} timezone.
-          </p>
-          <button className="btn danger" onClick={clear}>Clear all data</button>
-        </div>
-      )}
     </div>
   );
 }

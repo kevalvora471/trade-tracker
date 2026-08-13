@@ -153,8 +153,11 @@ function normalizeRows(rows) {
 function buildSignals(rows) {
   const seen = new Map();
   for (const r of rows) {
-    const openLocal = r.local || parseOpenTime(r.openTime).local;
-    const closeLocal = r.closeLocal || (r.closeTime ? parseOpenTime(r.closeTime).local : null);
+    const ot = r.local ? null : parseOpenTime(r.openTime);
+    const openLocal = r.local || (ot ? ot.local : null);
+    if (!openLocal) continue;
+    const ct = r.closeLocal ? null : (r.closeTime ? parseOpenTime(r.closeTime) : null);
+    const closeLocal = r.closeLocal || (ct ? ct.local : null);
     const ob = bucketMinute(openLocal);
     const cb = closeLocal ? bucketMinute(closeLocal) : null;
     const key = `${r.pair}|${cb ? cb.key : r.closeTime || ''}|${r.closePrice}`;

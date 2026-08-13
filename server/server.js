@@ -69,7 +69,7 @@ function loadSavedRows() {
 }
 
 function signalKey(s) {
-  return `${s.pair}|${s.openTime}|${s.closeTime || ''}`;
+  return `${s.pair}|${s.closeTime || ''}|${s.closePrice || ''}`;
 }
 
 function mergeSignals(existingSignals, incomingSignals) {
@@ -121,7 +121,8 @@ app.post('/api/upload', (req, res) => {
       if (!valid.length) return res.status(400).json({ error: 'No valid trade rows found. Expected columns: Info, Open time, Amount, Income.' });
 
       const signals = buildSignals(valid);
-      const previousSignals = loadSavedRows();
+      const previousRows = loadSavedRows();
+      const previousSignals = previousRows.length ? buildSignals(previousRows) : [];
       const mergedSignals = mergeSignals(previousSignals, signals);
       const mergedRawRows = mergedSignals.reduce((sum, s) => sum + (Number(s.rawCount) || 1), 0);
 
@@ -144,12 +145,6 @@ app.post('/api/upload', (req, res) => {
       res.status(500).json({ error: 'Failed to parse the CSV file: ' + e.message });
     }
   });
-});
-
-app.delete('/api/trades', (req, res) => {
-  cache = null;
-  if (fs.existsSync(config.DATA_FILE)) fs.unlinkSync(config.DATA_FILE);
-  res.json({ ok: true });
 });
 
 app.listen(config.PORT, () => {

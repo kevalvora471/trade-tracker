@@ -62,7 +62,8 @@ export default function App() {
         month === 'all'
           ? stats.weekly
           : stats.weekly.filter((w) => {
-              const [start, end] = String(w.label || w.key || '').split(' to ');
+              const label = String(w?.label || w?.key || '');
+              const [start, end] = label.split(' to ');
               return (start || '').startsWith(month) || (end || '').startsWith(month);
             }),
       monthly: year === 'all' ? stats.monthly : stats.monthly.filter((m) => (m.key || '').startsWith(year)),
@@ -101,11 +102,6 @@ export default function App() {
     )
   );
 
-  const clearData = () => {
-    setStats(null);
-    setTab('upload');
-  };
-
   const navTab = (id) => {
     if (id !== 'upload' && !stats) return;
     setTab(id);
@@ -140,7 +136,6 @@ export default function App() {
             setStats(s);
             setTab('overview');
           }}
-          onCleared={clearData}
         />
       ) : tab === 'overview' ? (
         <div className="page">

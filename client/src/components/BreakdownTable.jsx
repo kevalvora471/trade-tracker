@@ -79,8 +79,8 @@ export default function BreakdownTable({ daily, weekly, monthly, period, onPerio
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
+            {rows.map((r, i) => (
+              <tr key={r.key + '-' + i}>
                 <td>{labelFn(r.label)}</td>
                 <td>{fmtInt(r.signals)}</td>
                 <td>{fmtInt(r.wins)}</td>

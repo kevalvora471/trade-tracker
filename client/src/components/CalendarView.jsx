@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fmtMoney, fmtPct, fmtDay, fmtMonth } from '../format.js';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -15,9 +15,16 @@ export default function CalendarView({ daily, lastDate }) {
 
   const [view, setView] = useState(initial);
 
+  useEffect(() => {
+    if (lastDate) {
+      const [y, m] = lastDate.split('-').map(Number);
+      setView({ y, m });
+    }
+  }, [lastDate]);
+
   const byDay = useMemo(() => {
     const map = {};
-    for (const d of daily || []) map[d.key] = d;
+    for (const d of daily || []) { if (d?.key) map[d.key] = d; }
     return map;
   }, [daily]);
 
@@ -36,6 +43,7 @@ export default function CalendarView({ daily, lastDate }) {
   const monthItems = useMemo(
     () =>
       (daily || []).filter((d) => {
+        if (!d?.key) return false;
         const [y, m] = d.key.split('-').map(Number);
         return y === view.y && m === view.m;
       }),
@@ -58,6 +66,19 @@ export default function CalendarView({ daily, lastDate }) {
     });
   };
 
+  const dataMonths = useMemo(() => {
+    const set = new Set();
+    for (const d of daily || []) {
+      if (d?.key) set.add(d.key.slice(0, 7));
+    }
+    return [...set].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+  }, [daily]);
+
+  const jumpToMonth = (val) => {
+    const [y, m] = val.split('-').map(Number);
+    setView({ y, m });
+  };
+
   const key = (d) => `${view.y}-${String(view.m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 
   return (
@@ -67,6 +88,18 @@ export default function CalendarView({ daily, lastDate }) {
           <button className="btn" onClick={() => nav(-1)}>◀</button>
           <h2>{fmtMonth(`${view.y}-${String(view.m).padStart(2, '0')}`)}</h2>
           <button className="btn" onClick={() => nav(1)}>▶</button>
+          {dataMonths.length > 1 && (
+            <select
+              className="month-select"
+              value={`${view.y}-${String(view.m).padStart(2, '0')}`}
+              onChange={(e) => jumpToMonth(e.target.value)}
+              title="Jump to a month with trades"
+            >
+              {dataMonths.map((m) => (
+                <option key={m} value={m}>{fmtMonth(m)}</option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="cal-summary">
           <span>Net P&L: <strong className={monthPnl >= 0 ? 'pos' : 'neg'}>{fmtMoney(monthPnl)}</strong></span>
