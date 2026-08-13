@@ -79,6 +79,13 @@ function parseOpenTime(v) {
   if (![y, mo, d, h, mi, s].every(Number.isFinite)) return null;
 
   const key = `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}:${pad(s)}`;
+
+  if (config.SOURCE_TZ === config.TARGET_TZ) {
+    const ms = toMs(y, mo, d, h, mi, s);
+    if (Number.isNaN(ms)) return null;
+    return { key, ms, local: { y, m: mo, d, h, min: mi, s, weekday: null } };
+  }
+
   const ms = toMs(y, mo, d, h, mi, s);
   if (Number.isNaN(ms)) return null;
   return { key, ms, local: localParts(ms) };
@@ -135,6 +142,7 @@ function normalizeRows(rows) {
       closeTime: ct ? ct.key : null,
       closeMs: ct ? ct.ms : null,
       closeLocal: ct ? ct.local : null,
+      closePrice: String(c['close price'] ?? c['closeprice'] ?? '').trim(),
       type: String(c['type'] ?? '').trim(),
       amount: round2(num(c['amount'])),
       income: round2(num(c['income'])),
@@ -149,7 +157,8 @@ function buildSignals(rows) {
     const closeLocal = r.closeLocal || (r.closeTime ? parseOpenTime(r.closeTime).local : null);
     const ob = bucketMinute(openLocal);
     const cb = closeLocal ? bucketMinute(closeLocal) : null;
-    const key = `${r.pair}|${ob.key}|${cb ? cb.key : ''}`;
+    const key = `${r.pair}|${cb ? cb.key : r.closeTime || ''}|${r.closePrice}`;
+    const rowWin = r.income > 0;
     if (seen.has(key)) {
       const s = seen.get(key);
       s.rawCount += 1;
@@ -165,9 +174,12 @@ function buildSignals(rows) {
         local: ob.local,
         closeTime: cb ? cb.key : r.closeTime,
         closeMs: r.closeMs,
+        closePrice: r.closePrice,
         amount: r.amount,
         income: r.income,
         rawCount: 1,
+        rawWins: rowWin ? 1 : 0,
+        rawLosses: rowWin ? 0 : 1,
       });
     }
   }
@@ -197,19 +209,23 @@ function aggregate(list, keyFn, labelFn) {
     }
     const g = map.get(key);
     g.signals += 1;
-    g.wins += s.win ? 1 : 0;
-    g.losses += s.win ? 0 : 1;
+    g.wins += s.rawWins || 0;
+    g.losses += s.rawLosses || 0;
     g.staked = round2(g.staked + s.amount);
     g.pnl = round2(g.pnl + s.pnl);
   }
   return [...map.values()]
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-    .map((g) => ({ ...g, accuracy: round2((g.wins / g.signals) * 100) }));
+    .map((g) => {
+      const total = g.wins + g.losses;
+      return { ...g, accuracy: total > 0 ? round2((g.wins / total) * 100) : 0 };
+    });
 }
 
 function computeStats(signals, meta) {
-  const wins = signals.filter((s) => s.win).length;
-  const losses = signals.length - wins;
+  const totalRawWins = signals.reduce((a, s) => a + (s.rawWins || 0), 0);
+  const totalRawLosses = signals.reduce((a, s) => a + (s.rawLosses || 0), 0);
+  const totalRawTrades = totalRawWins + totalRawLosses;
   const totalPnl = round2(signals.reduce((a, s) => a + s.pnl, 0));
   const totalStaked = round2(signals.reduce((a, s) => a + s.amount, 0));
 
@@ -223,24 +239,29 @@ function computeStats(signals, meta) {
     pairMap.get(s.pair).push(s);
   }
   const pairs = [...pairMap.entries()]
-    .map(([pair, list]) => ({
-      pair,
-      signals: list.length,
-      wins: list.filter((s) => s.win).length,
-      losses: list.length - list.filter((s) => s.win).length,
-      staked: round2(list.reduce((a, s) => a + s.amount, 0)),
-      pnl: round2(list.reduce((a, s) => a + s.pnl, 0)),
-    }))
-    .map((p) => ({ ...p, accuracy: round2((p.wins / p.signals) * 100) }))
+    .map(([pair, list]) => {
+      const pRawWins = list.reduce((a, s) => a + (s.rawWins || 0), 0);
+      const pRawLosses = list.reduce((a, s) => a + (s.rawLosses || 0), 0);
+      const pRawTotal = pRawWins + pRawLosses;
+      return {
+        pair,
+        signals: list.length,
+        wins: pRawWins,
+        losses: pRawLosses,
+        staked: round2(list.reduce((a, s) => a + s.amount, 0)),
+        pnl: round2(list.reduce((a, s) => a + s.pnl, 0)),
+        accuracy: pRawTotal > 0 ? round2((pRawWins / pRawTotal) * 100) : 0,
+      };
+    })
     .sort((a, b) => b.pnl - a.pnl);
 
   return {
     meta,
     summary: {
       signals: signals.length,
-      wins,
-      losses,
-      accuracy: round2((wins / signals.length) * 100),
+      wins: totalRawWins,
+      losses: totalRawLosses,
+      accuracy: totalRawTrades > 0 ? round2((totalRawWins / totalRawTrades) * 100) : 0,
       totalPnl,
       totalStaked,
       rawRows: meta.rawRows,

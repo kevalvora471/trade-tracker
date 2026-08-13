@@ -45,6 +45,8 @@ export default function CalendarView({ daily, lastDate }) {
   const monthPnl = monthItems.reduce((a, d) => a + d.pnl, 0);
   const monthSignals = monthItems.reduce((a, d) => a + d.signals, 0);
   const monthWins = monthItems.reduce((a, d) => a + d.wins, 0);
+  const monthLosses = monthItems.reduce((a, d) => a + d.losses, 0);
+  const monthTradeTotal = monthWins + monthLosses;
 
   const nav = (delta) => {
     setView((v) => {
@@ -69,8 +71,8 @@ export default function CalendarView({ daily, lastDate }) {
         <div className="cal-summary">
           <span>Net P&L: <strong className={monthPnl >= 0 ? 'pos' : 'neg'}>{fmtMoney(monthPnl)}</strong></span>
           <span>Signals: <strong>{monthSignals}</strong></span>
-          <span>Wins/Losses: <strong>{monthWins} / {monthSignals - monthWins}</strong></span>
-          <span>Accuracy: <strong>{monthSignals ? fmtPct((monthWins / monthSignals) * 100) : '—'}</strong></span>
+          <span>Wins/Losses: <strong>{monthWins} / {monthLosses}</strong></span>
+          <span>Accuracy: <strong>{monthTradeTotal ? fmtPct((monthWins / monthTradeTotal) * 100) : '—'}</strong></span>
         </div>
       </div>
 

@@ -5,7 +5,7 @@ module.exports = {
 
   // File timestamps are parsed as if they were in this timezone, then shifted
   // into TARGET_TZ before grouping into days/weeks/months.
-  SOURCE_TZ: 'UTC',
+  SOURCE_TZ: process.env.SOURCE_TZ || 'Asia/Kolkata',
   TARGET_TZ: process.env.TARGET_TZ || 'Asia/Kolkata',
 
   // Binary-options candle bucketing: trades are merged per candle.

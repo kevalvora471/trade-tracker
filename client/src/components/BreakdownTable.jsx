@@ -37,7 +37,7 @@ export default function BreakdownTable({ daily, weekly, monthly, period, onPerio
       t.staked += d.staked;
       t.pnl += d.pnl;
     }
-    t.accuracy = t.signals ? (t.wins / t.signals) * 100 : 0;
+    t.accuracy = (t.wins + t.losses) ? (t.wins / (t.wins + t.losses)) * 100 : 0;
     return t;
   }, [data]);
 

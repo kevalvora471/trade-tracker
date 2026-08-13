@@ -45,11 +45,14 @@ function saveToDisk(signals, meta) {
     profit: s.profit,
     openTime: s.openTime,
     closeTime: s.closeTime,
+    closePrice: s.closePrice,
     amount: s.amount,
     income: s.income,
     pnl: s.pnl,
     win: s.win,
     rawCount: s.rawCount,
+    rawWins: s.rawWins || 0,
+    rawLosses: s.rawLosses || 0,
   }));
   fs.writeFileSync(config.DATA_FILE, JSON.stringify({ meta, rows: slim }, null, 2));
 }
