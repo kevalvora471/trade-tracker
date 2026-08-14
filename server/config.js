@@ -1,5 +1,3 @@
-const path = require('path');
-
 module.exports = {
   PORT: process.env.PORT || 5000,
 
@@ -14,6 +12,5 @@ module.exports = {
   CANDLE_SECONDS: 60,
   CANDLE_CUTOFF_SECONDS: 30,
 
-  DATA_FILE: path.join(__dirname, '..', 'data', 'trades.json'),
   MAX_UPLOAD_MB: 10,
 };

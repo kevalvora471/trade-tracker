@@ -1,11 +1,11 @@
+require('dotenv').config();
 const express = require('express');
 const multer = require('multer');
 const cors = require('cors');
-const fs = require('fs');
-const path = require('path');
 const XLSX = require('xlsx');
 
 const config = require('./config');
+const db = require('./db');
 const { normalizeRows, buildSignals, computeStats } = require('./stats');
 
 const app = express();
@@ -23,13 +23,14 @@ const upload = multer({
   },
 });
 
-function loadFromDisk() {
+async function loadFromDB() {
   if (cache) return cache;
-  if (!fs.existsSync(config.DATA_FILE)) return null;
   try {
-    const raw = JSON.parse(fs.readFileSync(config.DATA_FILE, 'utf8'));
-    const signals = buildSignals(raw.rows);
-    cache = computeStats(signals, raw.meta);
+    const rows = await db.getRows();
+    if (!rows.length) return null;
+    const signals = buildSignals(rows);
+    const meta = await db.getMeta();
+    cache = computeStats(signals, meta);
     return cache;
   } catch (err) {
     console.error('Failed to load saved data:', err.message);
@@ -37,31 +38,14 @@ function loadFromDisk() {
   }
 }
 
-function saveToDisk(signals, meta) {
-  fs.mkdirSync(path.dirname(config.DATA_FILE), { recursive: true });
-  const slim = signals.map((s) => ({
-    pair: s.pair,
-    type: s.type,
-    profit: s.profit,
-    openTime: s.openTime,
-    closeTime: s.closeTime,
-    closePrice: s.closePrice,
-    amount: s.amount,
-    income: s.income,
-    pnl: s.pnl,
-    win: s.win,
-    rawCount: s.rawCount,
-    rawWins: s.rawWins || 0,
-    rawLosses: s.rawLosses || 0,
-  }));
-  fs.writeFileSync(config.DATA_FILE, JSON.stringify({ meta, rows: slim }, null, 2));
+async function saveToDB(signals, meta) {
+  await db.replaceRows(signals);
+  await db.saveMeta(meta);
 }
 
-function loadSavedRows() {
-  if (!fs.existsSync(config.DATA_FILE)) return [];
+async function loadSavedRows() {
   try {
-    const raw = JSON.parse(fs.readFileSync(config.DATA_FILE, 'utf8'));
-    return Array.isArray(raw.rows) ? raw.rows : [];
+    return await db.getRows();
   } catch (err) {
     console.error('Failed to read saved rows for merge:', err.message);
     return [];
@@ -89,19 +73,19 @@ function mergeSignals(existingSignals, incomingSignals) {
   return [...map.values()].sort((a, b) => (a.ms || 0) - (b.ms || 0));
 }
 
-app.get('/api/status', (req, res) => {
-  const stats = loadFromDisk();
+app.get('/api/status', async (req, res) => {
+  const stats = await loadFromDB();
   res.json({ hasData: !!stats, meta: stats ? stats.meta : null });
 });
 
-app.get('/api/trades', (req, res) => {
-  const stats = loadFromDisk();
+app.get('/api/trades', async (req, res) => {
+  const stats = await loadFromDB();
   if (!stats) return res.status(404).json({ error: 'No data yet. Upload a trades CSV file first.' });
   res.json(stats);
 });
 
 app.post('/api/upload', (req, res) => {
-  upload.single('file')(req, res, (err) => {
+  upload.single('file')(req, res, async (err) => {
     if (err) {
       return res.status(400).json({ error: err.message });
     }
@@ -121,7 +105,7 @@ app.post('/api/upload', (req, res) => {
       if (!valid.length) return res.status(400).json({ error: 'No valid trade rows found. Expected columns: Info, Open time, Amount, Income.' });
 
       const signals = buildSignals(valid);
-      const previousRows = loadSavedRows();
+      const previousRows = await loadSavedRows();
       const previousSignals = previousRows.length ? buildSignals(previousRows) : [];
       const mergedSignals = mergeSignals(previousSignals, signals);
       const mergedRawRows = mergedSignals.reduce((sum, s) => sum + (Number(s.rawCount) || 1), 0);
@@ -137,7 +121,7 @@ app.post('/api/upload', (req, res) => {
         targetTZ: config.TARGET_TZ,
       };
 
-      saveToDisk(mergedSignals, meta);
+      await saveToDB(mergedSignals, meta);
       cache = computeStats(mergedSignals, meta);
       res.json(cache);
     } catch (e) {
@@ -147,6 +131,13 @@ app.post('/api/upload', (req, res) => {
   });
 });
 
-app.listen(config.PORT, () => {
-  console.log(`QStats API running at http://localhost:${config.PORT} (TZ: ${config.TARGET_TZ})`);
-});
+db.init()
+  .then(() => {
+    app.listen(config.PORT, () => {
+      console.log(`QStats API running at http://localhost:${config.PORT} (TZ: ${config.TARGET_TZ})`);
+    });
+  })
+  .catch((err) => {
+    console.error('Failed to initialize database:', err.message);
+    process.exit(1);
+  });
